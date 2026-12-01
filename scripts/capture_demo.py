@@ -35,12 +35,14 @@ def main():
                 raise SystemExit(
                     "Model not ready. No result asset captured. Use --structure-only for explanatory assets."
                 )
+            page.locator(".example-menu summary").click()
             page.get_by_role("button", name="Mixed feelings").click()
+            page.locator("[value=text_a]").check()
             with page.expect_response(
                 lambda r: r.url.endswith("/predict") and r.request.method == "POST",
                 timeout=30000,
             ) as prediction:
-                page.get_by_role("button", name="Compare reviews").click()
+                page.get_by_role("button", name="Compare with the model").click()
             response = prediction.value
             if not response.ok:
                 raise SystemExit(
@@ -48,7 +50,7 @@ def main():
                 )
             page.locator("#result").wait_for(state="visible")
             (args.output / "actual-response.json").write_text(response.text())
-            page.get_by_text("Behind this request").click()
+            page.get_by_text("Behind this comparison").click()
             page.locator("#result").screenshot(
                 path=str(args.output / "request-details.png")
             )
@@ -62,7 +64,7 @@ def main():
         )
         context.close()
         browser.close()
-    (args.output / "README.txt").write_text(
+    (args.output / "capture-notes.txt").write_text(
         f"Source: {args.url}\nStructure only: {args.structure_only}\n"
         "Flow is conceptual, not live telemetry. Record checkpoint hash, build, and hardware alongside published inference assets.\n"
         "Recordings include browser navigation; trim only for presentation, not to misrepresent latency.\n"

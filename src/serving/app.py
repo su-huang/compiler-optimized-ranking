@@ -320,5 +320,9 @@ async def predict(payload: PredictRequest, request: Request):
 
 
 app.mount(
-    "/", StaticFiles(directory=Path(__file__).parent / "web", html=True), name="demo"
+    "/",
+    StaticFiles(
+        directory=Path(__file__).resolve().parents[2] / "web" / "public", html=True
+    ),
+    name="demo",
 )

@@ -5,6 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends g++ && rm -rf /
 COPY requirements-serving.txt .
 RUN pip install --no-cache-dir --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-serving.txt
 COPY src/ src/
+COPY web/public/ web/public/
 RUN useradd --create-home demo
 USER demo
 # Provision the checkpoint as a read-only runtime mount, never in the public image.
