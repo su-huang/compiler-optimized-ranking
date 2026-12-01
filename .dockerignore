@@ -5,3 +5,8 @@ data/raw/
 data/pairs/
 *.duckdb
 .git/
+web/request-layout/target/
+web/public/wasm/
+checkpoints/
+.env
+.pytest_cache/

@@ -1,0 +1,33 @@
+name: demo checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: install rust and wasm target
+        run: rustup toolchain install 1.85.1 --profile minimal --target wasm32-unknown-unknown && rustup default 1.85.1
+      - name: test and build rust layout
+        run: |
+          cargo test --locked --manifest-path web/request-layout/Cargo.toml
+          bash scripts/build_web.sh
+      - name: test javascript and compiled wasm parity
+        run: REQUIRE_WASM=1 node --test tests/test_layout.mjs
+      - name: install lightweight tests
+        run: |
+          pip install -r requirements-test.txt playwright
+          playwright install --with-deps chromium
+      - name: test api batching instrumentation and browser
+        run: python -m pytest -q
+      - uses: actions/upload-artifact@v4
+        with:
+          name: request-layout-wasm
+          path: web/public/wasm/request_layout.wasm

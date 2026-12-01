@@ -1,0 +1,27 @@
+# MODEL_DIR=/absolute/path/to/approved/hf/checkpoint docker compose up --build
+# Open http://127.0.0.1:8000. Public ingress must add HTTPS, per-client limits,
+# connection limits and block /metrics and /canary/* at the edge.
+services:
+  demo:
+    build: .
+    ports:
+      - '127.0.0.1:8000:8000'
+    environment:
+      MODEL_DIR: /models/ranker
+      COMPILE_MODEL: 'false'
+      CANARY_TRAFFIC_FRACTION: '0.05'
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+    volumes:
+      - type: bind
+        source: ${MODEL_DIR:?set MODEL_DIR to an approved local checkpoint directory}
+        target: /models/ranker
+        read_only: true
+    init: true
+    restart: unless-stopped
+    stop_grace_period: 45s
+    healthcheck:
+      test: ['CMD', 'python', '-c', "import json,urllib.request; assert json.load(urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=3))['status']=='ok'"]
+      interval: 30s
+      timeout: 5s
+      start_period: 180s
+      retries: 3
