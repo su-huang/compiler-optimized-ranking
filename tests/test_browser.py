@@ -116,6 +116,33 @@ def test_validation_and_disagreement(page):
     expect(page.locator("#choice-a")).to_have_text("<script>not html</script>")
 
 
+def test_visual_engine_and_missing_wasm_fallback(page):
+    from pathlib import Path
+
+    page.route("**/predict", lambda r: r.fulfill(json=response()))
+    example(page)
+    page.locator("[value=text_a]").check()
+    page.locator("#compare").click()
+    page.get_by_text("Behind this comparison").click()
+    expected = (
+        "Rust / WebAssembly"
+        if Path("web/public/wasm/request_layout.wasm").is_file()
+        else "JavaScript fallback"
+    )
+    expect(page.locator("[data-layout-engine]")).to_have_attribute(
+        "data-layout-engine", expected
+    )
+    assert page.locator("#request-visual rect").count() == 4
+    page.route("**/wasm/request_layout.wasm", lambda r: r.fulfill(status=404))
+    example(page)
+    page.locator("[value=text_a]").check()
+    page.locator("#compare").click()
+    page.get_by_text("Behind this comparison").click()
+    expect(page.locator("[data-layout-engine]")).to_have_attribute(
+        "data-layout-engine", "JavaScript fallback"
+    )
+
+
 def test_error_and_timeout(page):
     page.route("**/predict", lambda r: r.fulfill(status=503))
     example(page, "Clear contrast")

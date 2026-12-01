@@ -68,6 +68,7 @@ if (typeof document !== 'undefined') {
       const response = await fetch('/predict', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({text_a:a.value,text_b:b.value}), signal:controller.signal});
       if (!response.ok) throw new Error(errorMessage(response.status));
       const data = await response.json(); const elapsed = performance.now()-start; const view = viewResult(data, submittedNames);
+      $('health').textContent = '● MODEL READY';
       $('result-title').textContent = view.title; $('score').textContent = view.score; $('variant').textContent = view.variant; $('latency').textContent = `${elapsed.toFixed(0)} ms`;
       $('your-pick').textContent = submittedNames[submittedPick]; $('model-pick').textContent = submittedNames[data.preferred];
       $('agreement').textContent = data.preferred === submittedPick ? 'Your pick and the model’s prediction agree.' : 'Your pick and the model’s prediction differ. The model only sees the review text—not everything about your experience.';
