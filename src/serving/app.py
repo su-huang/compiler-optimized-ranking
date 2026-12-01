@@ -1,198 +1,324 @@
-"""FastAPI serving layer for the pairwise ranking cross-encoder.
+"""Same-origin Ranking Lab and instrumented, bounded model serving."""
 
-Phase 2: baseline eager-mode single-instance serving.
-Phase 3: the stable model is wrapped with torch.compile (see COMPILE_MODEL
-below) -- the 2.5x speedup benchmarked in scripts/benchmark_compile.py is now
-what's actually served, not just a number in a benchmark script.
-Phase 5: adaptive request batching + canary routing with automatic rollback.
-Quantization (Phase 4) isn't wired in by default: benchmark_quantize.py found
-it doesn't pay off on this Apple Silicon hardware, so there's nothing to gain
-from serving it -- CANARY_MODEL_DIR can still point at a quantized checkpoint
-if you want to canary-test one.
-"""
-
+import asyncio
+import hmac
 import logging
 import os
-import random
 import threading
 import time
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-import torch
-from fastapi import FastAPI, Response
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
-from pydantic import BaseModel
-from transformers import AutoModelForSequenceClassification, AutoTokenizer
-
-from src.serving.batching import AdaptiveBatcher
+from fastapi import FastAPI, HTTPException, Request, Response, Depends
+from fastapi.staticfiles import StaticFiles
+from prometheus_client import (
+    CONTENT_TYPE_LATEST,
+    Counter,
+    Gauge,
+    Histogram,
+    generate_latest,
+)
+from pydantic import BaseModel, Field, StrictStr, field_validator
+from src.serving.batching import AdaptiveBatcher, QueueFullError
 from src.serving.canary import CanaryRouter
 
-logging.basicConfig(level=logging.INFO)
-
-STABLE_MODEL_DIR = os.environ.get("MODEL_DIR", "checkpoints/distilbert-ranker-50k-1ep")
-CANARY_MODEL_DIR = os.environ.get("CANARY_MODEL_DIR", STABLE_MODEL_DIR)
-CANARY_TRAFFIC_FRACTION = float(os.environ.get("CANARY_TRAFFIC_FRACTION", "0.05"))
-# For demoing automatic rollback: forces this fraction of canary requests to fail
-# outright, simulating a broken deployment. 0.0 in normal operation.
-CANARY_CHAOS_FAILURE_RATE = float(os.environ.get("CANARY_CHAOS_FAILURE_RATE", "0.0"))
-# dynamic=True avoids a recompilation per distinct (batch_size, seq_len) pair --
-# adaptive batching means both vary request to request, and torch.compile's default
-# static-shape specialization would otherwise recompile on nearly every batch.
-COMPILE_MODEL = os.environ.get("COMPILE_MODEL", "true").lower() == "true"
-
-REQUEST_COUNT = Counter("predict_requests_total", "Total /predict requests", ["served_by"])
-ERROR_COUNT = Counter("predict_errors_total", "Total /predict errors")
-LATENCY_HISTOGRAM = Histogram("predict_latency_seconds", "Latency of /predict requests")
-QUEUE_DEPTH_GAUGE = Gauge("batcher_queue_depth", "Requests waiting to be batched", ["batcher"])
-
-model_state: dict = {}
-# AdaptiveBatcher now runs predict_fn via asyncio.to_thread (so the event loop isn't
-# blocked during inference), which means the stable and canary batchers' forward
-# passes can now land on different OS threads at the same time. PyTorch's MPS
-# backend isn't thread-safe for concurrent forward passes (same segfault as Phase 2),
-# so both batchers share this lock to serialize actual GPU/CPU compute.
+MODEL_DIR = os.getenv("MODEL_DIR", "checkpoints/distilbert-ranker-50k-1ep")
+COMPILE_MODEL = os.getenv("COMPILE_MODEL", "false").lower() == "true"
+REQUEST_TIMEOUT = float(os.getenv("REQUEST_TIMEOUT", "20"))
+REQUEST_COUNT = Counter("predict_requests_total", "Successful requests", ["served_by"])
+ERROR_COUNT = Counter("predict_errors_total", "Failed attempts")
+LATENCY_HISTOGRAM = Histogram("predict_latency_seconds", "Prediction handler duration")
+QUEUE_DEPTH_GAUGE = Gauge("batcher_queue_depth", "Waiting requests", ["batcher"])
+model_state = {}
 inference_lock = threading.Lock()
 
 
-def _load_model(model_dir: str, device: torch.device, compile_model: bool = False):
-    tokenizer = AutoTokenizer.from_pretrained(model_dir)
-    model = AutoModelForSequenceClassification.from_pretrained(model_dir)
-    model.to(device)
-    model.eval()
+def _load_model(directory, device, compile_model=False):
+    import torch
+    from transformers import AutoModelForSequenceClassification, AutoTokenizer
+
+    if not Path(directory, "config.json").is_file():
+        raise RuntimeError(f"Missing local checkpoint: {directory}; see README.md")
+    tokenizer = AutoTokenizer.from_pretrained(directory, local_files_only=True)
+    model = (
+        AutoModelForSequenceClassification.from_pretrained(
+            directory, local_files_only=True
+        )
+        .to(device)
+        .eval()
+    )
+    if model.config.num_labels != 2:
+        raise RuntimeError("Ranking Lab requires a two-class pairwise checkpoint")
     if compile_model:
         model = torch.compile(model, dynamic=True)
     return model, tokenizer
 
 
-def _warmup(model, tokenizer, device) -> None:
-    """Trigger torch.compile's first-call compilation now, at two different batch
-    sizes, so the dynamic-shape path is established before real traffic arrives
-    instead of the first production requests paying the compile cost."""
-    for batch_size in (1, 4):
-        pairs = [("warmup text a", "warmup text b")] * batch_size
-        _predict_batch(pairs, model, tokenizer, device)
+def _sync(device):
+    import torch
+
+    if device.type == "cuda":
+        torch.cuda.synchronize(device)
+    elif device.type == "mps":
+        torch.mps.synchronize()
 
 
-def _predict_batch(pairs: list[tuple[str, str]], model, tokenizer, device) -> list[tuple[str, float]]:
-    text_a_list = [p[0] for p in pairs]
-    text_b_list = [p[1] for p in pairs]
+def _predict_batch(pairs, model, tokenizer, device):
+    import torch
 
-    inputs = tokenizer(
-        text_a_list,
-        text_b_list,
-        truncation=True,
-        max_length=256,
-        padding=True,
-        return_tensors="pt",
-    ).to(device)
-
-    with inference_lock, torch.no_grad():
-        logits = model(**inputs).logits
-        probs = torch.softmax(logits, dim=-1)
-
-    results = []
-    for row in probs:
-        label = int(torch.argmax(row).item())
-        confidence = float(row[label].item())
-        results.append(("text_a" if label == 1 else "text_b", confidence))
-    return results
+    # Lock wait is deliberately separate from queue and model execution.
+    waiting = time.perf_counter()
+    with inference_lock, torch.inference_mode():
+        acquired = time.perf_counter()
+        inputs = tokenizer(
+            [p[0] for p in pairs],
+            [p[1] for p in pairs],
+            truncation=True,
+            max_length=256,
+            padding=True,
+            return_tensors="pt",
+        )
+        tokenized = time.perf_counter()
+        inputs = inputs.to(device)
+        _sync(device)
+        execution = time.perf_counter()
+        probs = torch.softmax(model(**inputs).logits, dim=-1)
+        _sync(device)
+        executed = time.perf_counter()
+        rows = probs.cpu().tolist()
+    timing = {
+        "lock_wait_ms": (acquired - waiting) * 1000,
+        "tokenization_ms": (tokenized - acquired) * 1000,
+        "transfer_ms": (execution - tokenized) * 1000,
+        "model_ms": (executed - execution) * 1000,
+    }
+    return [
+        (
+            {
+                "preferred": "text_a" if row[1] > row[0] else "text_b",
+                "confidence": max(row),
+                "timing": timing,
+            }
+        )
+        for row in rows
+    ]
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
-    device = torch.device("mps" if torch.backends.mps.is_available() else "cpu")
+async def lifespan(app):
+    batchers = []
+    try:
+        import torch
 
-    stable_model, stable_tokenizer = _load_model(STABLE_MODEL_DIR, device, compile_model=COMPILE_MODEL)
-    canary_model, canary_tokenizer = _load_model(CANARY_MODEL_DIR, device)
-
-    if COMPILE_MODEL:
-        logging.info("warming up compiled stable model...")
-        _warmup(stable_model, stable_tokenizer, device)
-        logging.info("stable model warmup complete")
-
-    stable_batcher = AdaptiveBatcher(
-        predict_fn=lambda pairs: _predict_batch(pairs, stable_model, stable_tokenizer, device)
-    )
-    canary_batcher = AdaptiveBatcher(
-        predict_fn=lambda pairs: _predict_batch(pairs, canary_model, canary_tokenizer, device)
-    )
-    stable_batcher.start()
-    canary_batcher.start()
-
-    model_state["stable_batcher"] = stable_batcher
-    model_state["canary_batcher"] = canary_batcher
-    model_state["canary_router"] = CanaryRouter(canary_traffic_fraction=CANARY_TRAFFIC_FRACTION)
-    model_state["ready"] = True
-
-    yield
-
-    await stable_batcher.stop()
-    await canary_batcher.stop()
-    model_state.clear()
+        device = torch.device(
+            "cuda"
+            if torch.cuda.is_available()
+            else "mps" if torch.backends.mps.is_available() else "cpu"
+        )
+        # Always warm real models, including eager execution, before readiness.
+        for variant, directory in [
+            ("stable", MODEL_DIR),
+            ("canary", os.getenv("CANARY_MODEL_DIR", MODEL_DIR)),
+        ]:
+            model, tokenizer = await asyncio.to_thread(
+                _load_model, directory, device, COMPILE_MODEL and variant == "stable"
+            )
+            fn = lambda pairs, m=model, t=tokenizer: _predict_batch(pairs, m, t, device)
+            for size in (1, 4):
+                await asyncio.to_thread(fn, [("warmup a", "warmup b")] * size)
+            batcher = AdaptiveBatcher(fn)
+            batcher.start()
+            batchers.append(batcher)
+            model_state[variant + "_batcher"] = batcher
+        model_state["canary_router"] = CanaryRouter(
+            canary_traffic_fraction=float(os.getenv("CANARY_TRAFFIC_FRACTION", ".05"))
+        )
+        model_state["ready"] = True
+    except Exception:
+        logging.exception(
+            "Model startup failed; interface remains available, predictions disabled"
+        )
+        for batcher in batchers:
+            await batcher.stop()
+        batchers = []
+    try:
+        yield
+    finally:
+        model_state["ready"] = False
+        await asyncio.gather(*(b.stop() for b in batchers))
+        model_state.clear()
 
 
 app = FastAPI(lifespan=lifespan)
 
 
 class PredictRequest(BaseModel):
-    text_a: str
-    text_b: str
+    text_a: StrictStr = Field(min_length=1, max_length=2000)
+    text_b: StrictStr = Field(min_length=1, max_length=2000)
+
+    @field_validator("text_a", "text_b")
+    @classmethod
+    def not_blank(cls, value):
+        if not value.strip():
+            raise ValueError("Enter a review, not only whitespace")
+        return value.strip()
 
 
 class PredictResponse(BaseModel):
     preferred: str
     confidence: float
     served_by: str
+    route: str
+    timing: dict
+
+
+# Single-process global admission budget: bounded memory, independent of spoofed
+# forwarding headers. Edge per-client limits are additionally required in production.
+_tokens = 30.0
+_updated = time.monotonic()
+
+
+@app.middleware("http")
+async def bounds(request: Request, call_next):
+    global _tokens, _updated
+    if request.url.path == "/predict":
+        now = time.monotonic()
+        _tokens = min(30, _tokens + (now - _updated) * 0.5)
+        _updated = now
+        if _tokens < 1:
+            return Response(
+                "Demo busy; try again shortly.",
+                status_code=429,
+                headers={"Retry-After": "5"},
+            )
+        _tokens -= 1
+        # Enforce actual streamed body size, not just Content-Length.
+        body = bytearray()
+
+        async def read_body():
+            async for chunk in request.stream():
+                body.extend(chunk)
+                if len(body) > 32768:
+                    raise ValueError("Body too large")
+
+        try:
+            await asyncio.wait_for(read_body(), 5)
+        except ValueError:
+            return Response("Request body exceeds 32 KiB.", status_code=413)
+        except asyncio.TimeoutError:
+            return Response("Request body timed out.", status_code=408)
+        request._body = bytes(body)
+    return await call_next(request)
 
 
 @app.get("/health")
-def health() -> dict:
-    return {"status": "ok" if model_state.get("ready") else "loading"}
+def health():
+    return {"status": "ok" if model_state.get("ready") else "unavailable"}
 
 
-@app.get("/metrics")
-def metrics() -> Response:
-    if model_state.get("ready"):
-        QUEUE_DEPTH_GAUGE.labels(batcher="stable").set(model_state["stable_batcher"].queue_depth)
-        QUEUE_DEPTH_GAUGE.labels(batcher="canary").set(model_state["canary_batcher"].queue_depth)
+def admin(request: Request):
+    token = os.getenv("ADMIN_TOKEN", "")
+    if not token or not hmac.compare_digest(
+        request.headers.get("authorization", ""), "Bearer " + token
+    ):
+        raise HTTPException(404)
+
+
+@app.get("/metrics", dependencies=[Depends(admin)])
+def metrics():
+    for name in ("stable", "canary"):
+        if name + "_batcher" in model_state:
+            QUEUE_DEPTH_GAUGE.labels(batcher=name).set(
+                model_state[name + "_batcher"].queue_depth
+            )
     return Response(generate_latest(), media_type=CONTENT_TYPE_LATEST)
 
 
-@app.get("/canary/status")
-def canary_status() -> dict:
+@app.get("/canary/status", dependencies=[Depends(admin)])
+def canary_status():
+    if not model_state.get("ready"):
+        raise HTTPException(503, "Model unavailable")
     return model_state["canary_router"].status()
 
 
-@app.post("/canary/reset")
-def canary_reset() -> dict:
+@app.post("/canary/reset", dependencies=[Depends(admin)])
+def canary_reset():
+    if not model_state.get("ready"):
+        raise HTTPException(503, "Model unavailable")
     model_state["canary_router"].reset()
     return model_state["canary_router"].status()
 
 
-@app.post("/predict", response_model=PredictResponse)
-async def predict(request: PredictRequest) -> PredictResponse:
-    router: CanaryRouter = model_state["canary_router"]
-    use_canary = router.should_route_to_canary()
-    request_start = time.perf_counter()
-
-    if use_canary:
+async def _serve(payload):
+    router = model_state["canary_router"]
+    canary = router.should_route_to_canary()
+    route = "canary" if canary else "stable"
+    if canary:
         start = time.perf_counter()
         try:
-            if random.random() < CANARY_CHAOS_FAILURE_RATE:
-                raise RuntimeError("simulated canary failure (chaos mode)")
-            preferred, confidence = await model_state["canary_batcher"].submit((request.text_a, request.text_b))
-            latency_ms = (time.perf_counter() - start) * 1000
-            router.record_canary_result(success=True, latency_ms=latency_ms)
-            REQUEST_COUNT.labels(served_by="canary").inc()
-            LATENCY_HISTOGRAM.observe(time.perf_counter() - request_start)
-            return PredictResponse(preferred=preferred, confidence=confidence, served_by="canary")
+            result, metadata = await model_state["canary_batcher"].submit(
+                (payload.text_a, payload.text_b), with_metadata=True
+            )
+            router.record_canary_result(True, (time.perf_counter() - start) * 1000)
+            return result, metadata, "canary", route
         except Exception:
-            latency_ms = (time.perf_counter() - start) * 1000
-            router.record_canary_result(success=False, latency_ms=latency_ms)
+            router.record_canary_result(False, (time.perf_counter() - start) * 1000)
             ERROR_COUNT.inc()
-            # fall through to stable so the caller still gets a real answer
+            route = "canary → stable fallback"
+    result, metadata = await model_state["stable_batcher"].submit(
+        (payload.text_a, payload.text_b), with_metadata=True
+    )
+    return result, metadata, "stable", route
 
-    preferred, confidence = await model_state["stable_batcher"].submit((request.text_a, request.text_b))
-    REQUEST_COUNT.labels(served_by="stable").inc()
-    LATENCY_HISTOGRAM.observe(time.perf_counter() - request_start)
-    return PredictResponse(preferred=preferred, confidence=confidence, served_by="stable")
+
+@app.post("/predict", response_model=PredictResponse)
+async def predict(payload: PredictRequest, request: Request):
+    if not model_state.get("ready"):
+        raise HTTPException(
+            503, "Model unavailable or still starting. Please try later."
+        )
+    start = time.perf_counter()
+    work = asyncio.create_task(_serve(payload))
+
+    async def disconnected():
+        while not await request.is_disconnected():
+            await asyncio.sleep(0.1)
+
+    watcher = asyncio.create_task(disconnected())
+    try:
+        done, _ = await asyncio.wait(
+            [work, watcher],
+            timeout=REQUEST_TIMEOUT,
+            return_when=asyncio.FIRST_COMPLETED,
+        )
+        if watcher in done:
+            raise HTTPException(499, "Client disconnected")
+        if work not in done:
+            raise HTTPException(504, "Prediction timed out; please try later.")
+        result, metadata, variant, route = work.result()
+        elapsed = (time.perf_counter() - start) * 1000
+        REQUEST_COUNT.labels(served_by=variant).inc()
+        LATENCY_HISTOGRAM.observe(elapsed / 1000)
+        return PredictResponse(
+            preferred=result["preferred"],
+            confidence=result["confidence"],
+            served_by=variant,
+            route=route,
+            timing={**result["timing"], **metadata, "server_ms": elapsed},
+        )
+    except QueueFullError:
+        raise HTTPException(503, "Prediction queue full; please try later.")
+    except HTTPException:
+        raise
+    except Exception:
+        ERROR_COUNT.inc()
+        raise HTTPException(503, "Inference unavailable; please try later.")
+    finally:
+        work.cancel()
+        watcher.cancel()
+        await asyncio.gather(work, watcher, return_exceptions=True)
+
+
+app.mount(
+    "/", StaticFiles(directory=Path(__file__).parent / "web", html=True), name="demo"
+)

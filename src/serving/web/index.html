@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Ranking Lab — Review comparison</title><link rel="stylesheet" href="/style.css"><script type="module" src="/app.js"></script></head>
+<body><header><a class="wordmark" href="/">Ranking Lab<span> / </span></a><nav aria-label="Project"><a href="#methodology">Methodology ↗</a><a href="https://github.com/su-huang/compiler-optimized-ranking">Source ↗</a></nav></header>
+<main><section class="intro"><p class="eyebrow">ML SYSTEMS / INTERACTIVE STUDY 01</p><h1>Two reviews.<br>One prediction.</h1><div class="intro-copy"><p>Which text corresponds to a higher rating?</p><p>A transformer reads both restaurant reviews together. Try a comparison, then look inside the serving system that delivered it.</p><p class="mono" id="health">CHECKING MODEL AVAILABILITY…</p></div></section>
+<section aria-label="Compare reviews"><div class="toolbar"><span class="eyebrow">START WITH AN EXAMPLE</span><div id="examples"></div></div>
+<form id="compare-form"><div class="reviews"><div><label for="text-a"><span>01 / REVIEW A</span><output id="count-a">0 / 2000</output></label><textarea id="text-a" name="text_a" maxlength="2000" required placeholder="Write or paste the first review…"></textarea></div><div><label for="text-b"><span>02 / REVIEW B</span><output id="count-b">0 / 2000</output></label><textarea id="text-b" name="text_b" maxlength="2000" required placeholder="Write or paste the second review…"></textarea></div></div>
+<div class="actions"><button type="button" id="swap">⇄ Swap reviews</button><p>Up to 2,000 characters each.<br>Long pairs are truncated to 256 model tokens.</p><button class="primary" id="compare" type="submit">Compare reviews <span>↗</span></button></div></form>
+<div id="status" role="status" aria-live="polite">Choose an example or write your own comparison.</div>
+<section id="result" hidden aria-labelledby="result-title"><p class="eyebrow">MODEL OUTPUT / NOT A GROUND-TRUTH RATING</p><h2 id="result-title"></h2><div class="metrics"><div><span>MODEL SCORE</span><strong id="score"></strong></div><div><span>BROWSER ROUND TRIP</span><strong id="latency"></strong></div><div><span>ACTUALLY SERVED BY</span><strong id="variant"></strong></div></div><p class="note">The score is the selected class’s softmax output, not a calibrated probability that the prediction is correct.</p><details><summary>Behind this request <span>＋</span></summary><div id="telemetry"></div><p class="note">Queue delay applies to this request until batch dispatch. Lock wait, tokenization, transfer and model execution apply to the entire serving batch, not per-item compute. Model execution includes softmax and accelerator synchronization. Server time covers the prediction handler, including any fallback, but excludes HTTP parsing and response transmission. These values need not sum to the browser round trip.</p></details></section></section>
+<section id="methodology" class="method"><p class="eyebrow">UNDER THE SURFACE</p><h2>A small interface.<br>A real inference pipeline.</h2><p>A pairwise cross-encoder predicts whether review A or B corresponds to a higher rating. Training pairs are grouped by user through DuckDB; this is not a personalized recommendation engine.</p><div class="flow" aria-label="Conceptual request flow"><span>Request</span><b>→</b><span>Queue</span><b>→</b><span>Batch</span><b>→</b><span>Model</span><b>→</b><span>Result</span></div><p class="mono">CONCEPTUAL FLOW · NOT LIVE STAGE TELEMETRY</p><div class="columns"><article><h3>Adaptive by design</h3><p>The queue’s collection window shrinks as demand grows. Requests share a model call while keeping their original output order. A batch of one is normal under light traffic.</p></article><article><h3>A guarded rollout</h3><p>Stable and canary routes use separate batchers and a shared inference lock. Canary errors fall back to stable; a rolling error and latency window can disable the canary automatically.</p></article><article><h3>Measured, not imagined</h3><p>Request details come from server instrumentation. Compiler experiments and profiler traces are in the repository; this demo makes no hardware-independent speedup claim.</p></article></div><details><summary>System architecture <span>＋</span></summary><pre class="architecture" aria-label="Actual system architecture">Browser: static HTML / CSS / JS
+  │ same-origin POST /predict
+  ▼
+FastAPI: validation → admission limit → timeout
+  │
+  ▼
+Canary router ────────────────┐
+  │ stable                   │ canary
+  ▼                          ▼
+Bounded adaptive queue    Bounded adaptive queue
+  │                          │
+  └───── shared compute lock ┘
+                │
+      Tokenizer → cross-encoder
+                │
+       Ordered results + timings
+
+Canary failure → stable queue
+Prometheus / reset → authenticated operator only
+
+Offline: reviews → DuckDB pairs → training → checkpoint
+Experiments: compile / quantize / benchmark / profile</pre></details></section>
+<section class="limitations"><p class="eyebrow">READ THE FINE PRINT</p><h2>Language is not a rating.</h2><p>This predicts a relationship between review texts and ratings—not which restaurant is objectively better. Sarcasm, mixed sentiment, unfamiliar language and distribution shifts can produce mistakes. Swapping inputs may change the prediction. No calibration or current model quality is claimed without evaluating the provisioned checkpoint.</p><p>Examples are authored for this demo. Avoid submitting personal or sensitive information. The application does not log review bodies by default, but hosting and network providers may process requests.</p></section></main><footer><span>RANKING LAB / SU HUANG</span><a href="https://github.com/su-huang/compiler-optimized-ranking">Explore the engineering ↗</a></footer></body></html>
