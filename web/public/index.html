@@ -1,52 +1,236 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>Ranking Lab — Your pick, then the model’s</title>
-  <link rel="stylesheet" href="/style.css">
-  <script type="module" src="/app.js"></script>
-</head>
-<body>
-<header><a class="wordmark" href="/">Ranking Lab<span> / </span></a><nav aria-label="Project"><a href="#methodology">Methodology ↗</a><a href="https://github.com/su-huang/compiler-optimized-ranking">Source ↗</a></nav></header>
-<main>
-  <section class="intro">
-    <p class="eyebrow">ML SYSTEMS / INTERACTIVE STUDY 01</p>
-    <h1>You know the experience.<br>Can the model read it?</h1>
-    <div class="intro-copy"><p>Your pick. Then the model’s.</p><p>Describe two restaurant experiences and choose which you’d rate higher. A transformer will predict the higher-rated review from the texts alone.</p><p class="mono" id="health">CHECKING MODEL AVAILABILITY…</p></div>
-  </section>
-  <section aria-label="Compare reviews">
-    <div class="toolbar"><span class="eyebrow">01 / WRITE · 02 / CHOOSE · 03 / COMPARE</span><details class="example-menu"><summary>Try an example <span>＋</span></summary><div id="examples"></div></details></div>
-    <form id="compare-form" novalidate>
-      <p class="note" id="input-help">Names are display labels only—not sent to the model. Write at least 40 non-whitespace characters per review, and no more than 2,000 characters total per review. Long pairs are truncated to 256 model tokens.</p>
-      <div class="reviews">
-        <section class="review-panel" id="panel-a" aria-labelledby="heading-a">
-          <div class="panel-heading"><h2 id="heading-a">01 / RESTAURANT A</h2><span class="pick-label" id="badge-a"></span></div>
-          <label for="name-a">RESTAURANT NAME</label><input id="name-a" maxlength="80" required autocomplete="off" placeholder="e.g. Cedar Table" aria-describedby="input-help">
-          <label for="text-a">YOUR REVIEW <output id="count-a" for="text-a">0 / 2000</output></label><textarea id="text-a" name="text_a" maxlength="2000" required placeholder="What stood out? Think about the food, service, and your overall experience." aria-describedby="input-help"></textarea>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Ranking Lab — Your pick, then the model’s</title>
+    <link rel="stylesheet" href="/style.css" />
+    <script type="module" src="/app.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="wordmark" href="/">Ranking Lab<span> / </span></a>
+      <nav aria-label="Project">
+        <a href="#methodology">Methodology ↗</a
+        ><a href="https://github.com/su-huang/compiler-optimized-ranking"
+          >Source ↗</a
+        >
+      </nav>
+    </header>
+    <main>
+      <section class="intro">
+        <p class="eyebrow">ML SYSTEMS / INTERACTIVE STUDY 01</p>
+        <h1>You know the experience.<br />Can the model read it?</h1>
+        <div class="intro-copy">
+          <p>Your pick. Then the model’s.</p>
+          <p>
+            Describe two restaurant experiences and choose which you’d rate
+            higher. A transformer will predict the higher-rated review from the
+            texts alone.
+          </p>
+          <p class="mono" id="health">CHECKING MODEL AVAILABILITY…</p>
+        </div>
+      </section>
+      <section aria-label="Compare reviews">
+        <div class="toolbar">
+          <span class="eyebrow">01 / WRITE · 02 / CHOOSE · 03 / COMPARE</span>
+          <details class="example-menu">
+            <summary>Try an example <span>＋</span></summary>
+            <div id="examples"></div>
+          </details>
+        </div>
+        <form id="compare-form" novalidate>
+          <p class="note" id="input-help">
+            Names are display labels only—not sent to the model. Write at least
+            40 non-whitespace characters per review, and no more than 2,000
+            characters total per review. Long pairs are truncated to 256 model
+            tokens.
+          </p>
+          <div class="reviews">
+            <section
+              class="review-panel"
+              id="panel-a"
+              aria-labelledby="heading-a"
+            >
+              <div class="panel-heading">
+                <h2 id="heading-a">01 / RESTAURANT A</h2>
+                <span class="pick-label" id="badge-a"></span>
+              </div>
+              <label for="name-a">RESTAURANT NAME</label
+              ><input
+                id="name-a"
+                maxlength="80"
+                required
+                autocomplete="off"
+                placeholder="e.g. Cedar Table"
+                aria-describedby="input-help"
+              />
+              <label for="text-a"
+                >YOUR REVIEW
+                <output id="count-a" for="text-a">0 / 2000</output></label
+              ><textarea
+                id="text-a"
+                name="text_a"
+                maxlength="2000"
+                required
+                placeholder="What stood out? Think about the food, service, and your overall experience."
+                aria-describedby="input-help"
+              ></textarea>
+            </section>
+            <section
+              class="review-panel"
+              id="panel-b"
+              aria-labelledby="heading-b"
+            >
+              <div class="panel-heading">
+                <h2 id="heading-b">02 / RESTAURANT B</h2>
+                <span class="pick-label" id="badge-b"></span>
+              </div>
+              <label for="name-b">RESTAURANT NAME</label
+              ><input
+                id="name-b"
+                maxlength="80"
+                required
+                autocomplete="off"
+                placeholder="e.g. Juniper Kitchen"
+                aria-describedby="input-help"
+              />
+              <label for="text-b"
+                >YOUR REVIEW
+                <output id="count-b" for="text-b">0 / 2000</output></label
+              ><textarea
+                id="text-b"
+                name="text_b"
+                maxlength="2000"
+                required
+                placeholder="Describe a second experience. The model only knows what you write here."
+                aria-describedby="input-help"
+              ></textarea>
+            </section>
+          </div>
+          <fieldset class="choice">
+            <legend>
+              Based on these experiences, which would you give a higher rating?
+            </legend>
+            <div>
+              <label
+                ><input type="radio" name="pick" value="text_a" required />
+                <span
+                  >I’d rate <span id="choice-a">restaurant A</span> higher</span
+                ></label
+              ><label
+                ><input type="radio" name="pick" value="text_b" />
+                <span
+                  >I’d rate <span id="choice-b">restaurant B</span> higher</span
+                ></label
+              >
+            </div>
+            <p class="note">
+              Your pick stays in this browser. It does not influence the model.
+            </p>
+          </fieldset>
+          <div class="actions">
+            <button type="button" id="swap">⇄ Swap sides</button>
+            <p>
+              Two experiences, not an objective<br />judgment of two
+              restaurants.
+            </p>
+            <button class="primary" id="compare" type="submit">
+              Compare with the model ↗
+            </button>
+          </div>
+        </form>
+        <div id="status" role="status" aria-live="polite">
+          Start with two experiences, or try an example.
+        </div>
+        <section
+          id="result"
+          hidden
+          aria-labelledby="result-title"
+          tabindex="-1"
+        >
+          <p class="eyebrow">MODEL OUTPUT / BASED ON REVIEW TEXTS ONLY</p>
+          <h2 id="result-title"></h2>
+          <p id="agreement"></p>
+          <div class="pick-summary">
+            <p>Your pick <strong id="your-pick"></strong></p>
+            <p>Model pick <strong id="model-pick"></strong></p>
+          </div>
+          <div class="metrics">
+            <div><span>MODEL SCORE</span><strong id="score"></strong></div>
+            <div>
+              <span>BROWSER ROUND TRIP</span><strong id="latency"></strong>
+            </div>
+            <div>
+              <span>ACTUALLY SERVED BY</span><strong id="variant"></strong>
+            </div>
+          </div>
+          <p class="note">
+            The score is the selected class’s softmax output, not a calibrated
+            probability that the prediction is correct. Agreement with your pick
+            is not an accuracy measurement.
+          </p>
+          <details id="request-details">
+            <summary>Behind this comparison <span>＋</span></summary>
+            <div id="telemetry"></div>
+            <div id="request-visual"></div>
+            <p class="note">
+              Queue delay applies to this request until batch dispatch. Lock
+              wait, tokenization, transfer and model execution apply to the
+              entire serving batch, not per-item compute. Model execution
+              includes softmax and accelerator synchronization. Server time
+              includes any fallback but excludes HTTP parsing and response
+              transmission. Batch details describe the successful serving
+              attempt; they do not break down a failed canary attempt.
+            </p>
+          </details>
         </section>
-        <section class="review-panel" id="panel-b" aria-labelledby="heading-b">
-          <div class="panel-heading"><h2 id="heading-b">02 / RESTAURANT B</h2><span class="pick-label" id="badge-b"></span></div>
-          <label for="name-b">RESTAURANT NAME</label><input id="name-b" maxlength="80" required autocomplete="off" placeholder="e.g. Juniper Kitchen" aria-describedby="input-help">
-          <label for="text-b">YOUR REVIEW <output id="count-b" for="text-b">0 / 2000</output></label><textarea id="text-b" name="text_b" maxlength="2000" required placeholder="Describe a second experience. The model only knows what you write here." aria-describedby="input-help"></textarea>
-        </section>
-      </div>
-      <fieldset class="choice"><legend>Based on these experiences, which would you give a higher rating?</legend><div><label><input type="radio" name="pick" value="text_a" required> <span>I’d rate <span id="choice-a">restaurant A</span> higher</span></label><label><input type="radio" name="pick" value="text_b"> <span>I’d rate <span id="choice-b">restaurant B</span> higher</span></label></div><p class="note">Your pick stays in this browser. It does not influence the model.</p></fieldset>
-      <div class="actions"><button type="button" id="swap">⇄ Swap sides</button><p>Two experiences, not an objective<br>judgment of two restaurants.</p><button class="primary" id="compare" type="submit">Compare with the model ↗</button></div>
-    </form>
-    <div id="status" role="status" aria-live="polite">Start with two experiences, or try an example.</div>
-    <section id="result" hidden aria-labelledby="result-title" tabindex="-1">
-      <p class="eyebrow">MODEL OUTPUT / BASED ON REVIEW TEXTS ONLY</p><h2 id="result-title"></h2>
-      <p id="agreement"></p><div class="pick-summary"><p>Your pick <strong id="your-pick"></strong></p><p>Model pick <strong id="model-pick"></strong></p></div>
-      <div class="metrics"><div><span>MODEL SCORE</span><strong id="score"></strong></div><div><span>BROWSER ROUND TRIP</span><strong id="latency"></strong></div><div><span>ACTUALLY SERVED BY</span><strong id="variant"></strong></div></div>
-      <p class="note">The score is the selected class’s softmax output, not a calibrated probability that the prediction is correct. Agreement with your pick is not an accuracy measurement.</p>
-      <details id="request-details"><summary>Behind this comparison <span>＋</span></summary><div id="telemetry"></div><div id="request-visual"></div><p class="note">Queue delay applies to this request until batch dispatch. Lock wait, tokenization, transfer and model execution apply to the entire serving batch, not per-item compute. Model execution includes softmax and accelerator synchronization. Server time includes any fallback but excludes HTTP parsing and response transmission. Batch details describe the successful serving attempt; they do not break down a failed canary attempt.</p></details>
-    </section>
-  </section>
-  <section id="methodology" class="method"><p class="eyebrow">UNDER THE SURFACE</p><h2>A small interface.<br>A real inference pipeline.</h2><p>A pairwise cross-encoder predicts which review text corresponds to a higher rating. It reads the two reviews together—not restaurant names or a restaurant database. Training pairs are grouped by user through DuckDB; the model is not personalized to you.</p>
-    <div class="flow" aria-label="Conceptual request flow"><span>Request</span><b>→</b><span>Route</span><b>→</b><span>Queue</span><b>→</b><span>Batch</span><b>→</b><span>Model</span><b>→</b><span>Result</span></div><p class="mono">CONCEPTUAL FLOW · NOT LIVE STAGE TELEMETRY</p>
-    <div class="columns"><article><h3>Adaptive by design</h3><p>The queue’s collection window shrinks as demand grows. Requests share a model call while keeping their original output order. A batch of one is normal under light traffic.</p></article><article><h3>A guarded rollout</h3><p>Stable and canary routes use separate batchers and a shared inference lock. Canary errors fall back to stable; a rolling health window can disable the canary automatically.</p></article><article><h3>Measured, not imagined</h3><p>Request details come from server instrumentation. Rust/WASM lays out the measured batch-duration bars, with a JavaScript fallback. It does not run or accelerate the model.</p></article></div>
-    <details><summary>System architecture <span>＋</span></summary><pre class="architecture" aria-label="Actual system architecture">Browser: HTML / CSS / JavaScript
+      </section>
+      <section id="methodology" class="method">
+        <p class="eyebrow">UNDER THE SURFACE</p>
+        <h2>A small interface.<br />A real inference pipeline.</h2>
+        <p>
+          A pairwise cross-encoder predicts which review text corresponds to a
+          higher rating. It reads the two reviews together—not restaurant names
+          or a restaurant database. Training pairs are grouped by user through
+          DuckDB; the model is not personalized to you.
+        </p>
+        <div class="flow" aria-label="Conceptual request flow">
+          <span>Request</span><b>→</b><span>Route</span><b>→</b
+          ><span>Queue</span><b>→</b><span>Batch</span><b>→</b><span>Model</span
+          ><b>→</b><span>Result</span>
+        </div>
+        <p class="mono">CONCEPTUAL FLOW · NOT LIVE STAGE TELEMETRY</p>
+        <div class="columns">
+          <article>
+            <h3>Adaptive by design</h3>
+            <p>
+              The queue’s collection window shrinks as demand grows. Requests
+              share a model call while keeping their original output order. A
+              batch of one is normal under light traffic.
+            </p>
+          </article>
+          <article>
+            <h3>A guarded rollout</h3>
+            <p>
+              Stable and canary routes use separate batchers and a shared
+              inference lock. Canary errors fall back to stable; a rolling
+              health window can disable the canary automatically.
+            </p>
+          </article>
+          <article>
+            <h3>Measured, not imagined</h3>
+            <p>
+              Request details come from server instrumentation. Rust/WASM lays
+              out the measured batch-duration bars, with a JavaScript fallback.
+              It does not run or accelerate the model.
+            </p>
+          </article>
+        </div>
+        <details>
+          <summary>System architecture <span>＋</span></summary>
+          <pre class="architecture" aria-label="Actual system architecture">
+Browser: HTML / CSS / JavaScript
   ├─ Rust/WASM: measured batch-bar layout (JS fallback)
   │
   └─ same-origin POST /predict (review texts only)
@@ -68,9 +252,34 @@ Canary failure → stable queue
 Prometheus / reset → authenticated operator only
 
 Offline: reviews → DuckDB pairs → training → checkpoint
-Experiments: compile / quantize / benchmark / profile</pre></details>
-  </section>
-  <section class="limitations"><p class="eyebrow">READ THE FINE PRINT</p><h2>Language is not a rating.</h2><p>This predicts a relationship between review texts and ratings—not which restaurant is objectively better. Sarcasm, mixed sentiment, unfamiliar language and distribution shifts can produce mistakes. Swapping inputs may change the prediction. No calibration or current model quality is claimed without evaluating the provisioned checkpoint.</p><p>Examples are authored for this demo. Avoid personal or sensitive information. The application does not log review bodies by default, but hosting and network providers may process requests. Names and your pick are not sent to the prediction endpoint; reviews are.</p></section>
-</main>
-<footer><span>RANKING LAB / SU HUANG</span><a href="https://github.com/su-huang/compiler-optimized-ranking">Explore the engineering ↗</a></footer>
-</body></html>
+Experiments: compile / quantize / benchmark / profile</pre
+          >
+        </details>
+      </section>
+      <section class="limitations">
+        <p class="eyebrow">READ THE FINE PRINT</p>
+        <h2>Language is not a rating.</h2>
+        <p>
+          This predicts a relationship between review texts and ratings—not
+          which restaurant is objectively better. Sarcasm, mixed sentiment,
+          unfamiliar language and distribution shifts can produce mistakes.
+          Swapping inputs may change the prediction. No calibration or current
+          model quality is claimed without evaluating the provisioned
+          checkpoint.
+        </p>
+        <p>
+          Examples are authored for this demo. Avoid personal or sensitive
+          information. The application does not log review bodies by default,
+          but hosting and network providers may process requests. Names and your
+          pick are not sent to the prediction endpoint; reviews are.
+        </p>
+      </section>
+    </main>
+    <footer>
+      <span>RANKING LAB / SU HUANG</span
+      ><a href="https://github.com/su-huang/compiler-optimized-ranking"
+        >Explore the engineering ↗</a
+      >
+    </footer>
+  </body>
+</html>
