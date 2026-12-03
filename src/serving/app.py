@@ -108,6 +108,19 @@ def _predict_batch(pairs, model, tokenizer, device):
     ]
 
 
+async def _start_variant(variant, directory, device):
+    model, tokenizer = await asyncio.to_thread(
+        _load_model, directory, device, COMPILE_MODEL and variant == "stable"
+    )
+    fn = lambda pairs, m=model, t=tokenizer: _predict_batch(pairs, m, t, device)
+    # Always warm real models, including eager execution, before readiness.
+    for size in (1, 4):
+        await asyncio.to_thread(fn, [("warmup a", "warmup b")] * size)
+    batcher = AdaptiveBatcher(fn)
+    batcher.start()
+    return batcher
+
+
 @asynccontextmanager
 async def lifespan(app):
     batchers = []
@@ -119,24 +132,23 @@ async def lifespan(app):
             if torch.cuda.is_available()
             else "mps" if torch.backends.mps.is_available() else "cpu"
         )
-        # Always warm real models, including eager execution, before readiness.
-        for variant, directory in [
-            ("stable", MODEL_DIR),
-            ("canary", os.getenv("CANARY_MODEL_DIR", MODEL_DIR)),
-        ]:
-            model, tokenizer = await asyncio.to_thread(
-                _load_model, directory, device, COMPILE_MODEL and variant == "stable"
-            )
-            fn = lambda pairs, m=model, t=tokenizer: _predict_batch(pairs, m, t, device)
-            for size in (1, 4):
-                await asyncio.to_thread(fn, [("warmup a", "warmup b")] * size)
-            batcher = AdaptiveBatcher(fn)
-            batcher.start()
-            batchers.append(batcher)
-            model_state[variant + "_batcher"] = batcher
-        model_state["canary_router"] = CanaryRouter(
+        stable = await _start_variant("stable", MODEL_DIR, device)
+        batchers.append(stable)
+        model_state["stable_batcher"] = stable
+        router = CanaryRouter(
             canary_traffic_fraction=float(os.getenv("CANARY_TRAFFIC_FRACTION", ".05"))
         )
+        # A broken canary must never take stable down with it: serve stable-only.
+        try:
+            canary = await _start_variant(
+                "canary", os.getenv("CANARY_MODEL_DIR", MODEL_DIR), device
+            )
+            batchers.append(canary)
+            model_state["canary_batcher"] = canary
+        except Exception:
+            logging.exception("Canary startup failed; serving stable only")
+            router.available = False
+        model_state["canary_router"] = router
         model_state["ready"] = True
     except Exception:
         logging.exception(

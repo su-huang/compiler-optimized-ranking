@@ -22,6 +22,9 @@ class CanaryRouter:
     max_p95_latency_ms: float = 500.0
 
     enabled: bool = field(default=True, init=False)
+    # False when the canary model failed to load; unlike `enabled`, reset() can't
+    # clear it, since there is no canary to route to.
+    available: bool = field(default=True, init=False)
     _outcomes: "deque[bool]" = field(default_factory=lambda: deque(maxlen=20), init=False)
     _latencies_ms: "deque[float]" = field(default_factory=lambda: deque(maxlen=20), init=False)
 
@@ -30,7 +33,7 @@ class CanaryRouter:
         self._latencies_ms = deque(maxlen=self.window_size)
 
     def should_route_to_canary(self) -> bool:
-        return self.enabled and random.random() < self.canary_traffic_fraction
+        return self.available and self.enabled and random.random() < self.canary_traffic_fraction
 
     def record_canary_result(self, success: bool, latency_ms: float) -> None:
         self._outcomes.append(success)
@@ -70,6 +73,7 @@ class CanaryRouter:
 
         return {
             "enabled": self.enabled,
+            "available": self.available,
             "traffic_fraction": self.canary_traffic_fraction,
             "recent_error_rate": error_rate,
             "recent_p95_latency_ms": p95_latency_ms,

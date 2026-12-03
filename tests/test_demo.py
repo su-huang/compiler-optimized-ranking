@@ -3,6 +3,7 @@
 import asyncio
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import patch
 import httpx
 from src.serving.batching import AdaptiveBatcher, QueueFullError
@@ -163,3 +164,40 @@ class ApiTests(unittest.IsolatedAsyncioTestCase):
         r = await self.client.post("/predict", json={"text_a": "a", "text_b": "b"})
         self.assertEqual(r.json()["served_by"], "stable")
         self.assertIn("fallback", r.json()["route"])
+
+
+class CanaryIsolationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_broken_canary_leaves_stable_serving(self):
+        def fake(xs):
+            return [
+                dict(preferred="text_a", confidence=0.9, timing={"model_ms": 1.0})
+                for _ in xs
+            ]
+
+        async def start_variant(variant, directory, device):
+            if variant == "canary":
+                raise RuntimeError("corrupt canary checkpoint")
+            batcher = AdaptiveBatcher(fake)
+            batcher.start()
+            return batcher
+
+        no_accel = SimpleNamespace(is_available=lambda: False)
+        torch = SimpleNamespace(
+            device=lambda name: name, cuda=no_accel, backends=SimpleNamespace(mps=no_accel)
+        )
+        with patch.dict("sys.modules", {"torch": torch}), patch.object(
+            serving, "_start_variant", start_variant
+        ), patch.dict("os.environ", {"CANARY_TRAFFIC_FRACTION": "1"}):
+            async with serving.lifespan(serving.app):
+                serving._tokens = 30
+                router = serving.model_state["canary_router"]
+                self.assertTrue(serving.model_state["ready"])
+                self.assertFalse(router.available)
+                router.reset()  # must not resurrect routing to a missing model
+                async with httpx.AsyncClient(
+                    transport=httpx.ASGITransport(app=serving.app), base_url="http://test"
+                ) as client:
+                    r = await client.post("/predict", json={"text_a": "a", "text_b": "b"})
+                self.assertEqual(r.status_code, 200, r.text)
+                self.assertEqual(r.json()["served_by"], "stable")
+                self.assertEqual(r.json()["route"], "stable")
