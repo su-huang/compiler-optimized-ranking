@@ -24,6 +24,8 @@ def test_batch_timing_and_sync():
     def tokenizer(a, b, **kwargs):
         assert a == ["a1", "a2"] and b == ["b1", "b2"]
         assert kwargs["max_length"] == 256
+        # DistilBERT's forward() rejects token_type_ids under transformers 4.x.
+        assert kwargs["return_token_type_ids"] is False
         events.append("tokenize")
         return Inputs()
 

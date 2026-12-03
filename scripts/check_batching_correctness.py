@@ -36,7 +36,13 @@ def predict_batch(pairs, model, tokenizer) -> torch.Tensor:
     text_a_list = [p[0] for p in pairs]
     text_b_list = [p[1] for p in pairs]
     inputs = tokenizer(
-        text_a_list, text_b_list, truncation=True, max_length=256, padding=True, return_tensors="pt"
+        text_a_list,
+        text_b_list,
+        truncation=True,
+        max_length=256,
+        padding=True,
+        return_tensors="pt",
+        return_token_type_ids=False,  # see src/serving/app.py
     )
     with torch.no_grad():
         logits = model(**inputs).logits

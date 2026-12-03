@@ -77,6 +77,10 @@ def _predict_batch(pairs, model, tokenizer, device):
             max_length=256,
             padding=True,
             return_tensors="pt",
+            # The checkpoint's saved tokenizer is BertTokenizer, which emits
+            # token_type_ids; DistilBERT has no segment embeddings. transformers 5.x
+            # silently ignores them, but the pinned 4.x rejects them in forward().
+            return_token_type_ids=False,
         )
         tokenized = time.perf_counter()
         inputs = inputs.to(device)
